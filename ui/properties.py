@@ -23,7 +23,6 @@ from ..core.authoring_metadata import (
 from .blender_lifecycle import register_classes, unregister_classes
 from ..core.normal_policy import DEFAULT_WARNING, DEFAULT_LIMIT
 from ..core.free_variants import update_label, update_logic
-from ..utils.constants import AUTO, THIRD_PERSON
 
 
 def _armature_poll(_self, obj):
@@ -151,14 +150,6 @@ class HD2BT_Settings(PropertyGroup):
             "锁定人物可见脚底后统一缩放，使 head 骨与原潜兵 head 骨对齐；"
             "负值通过缩放让头部略低，不会把脚压到地面以下"
         ),
-    )
-    rig_kind_override: EnumProperty(
-        name="骨架类型",
-        items=(
-            (AUTO, "自动识别", "优先根据 BonesID / StateMachineID 识别"),
-            (THIRD_PERSON, "第三人称", "强制把活动骨架视为第三人称骨架"),
-        ),
-        default=AUTO,
     )
     grip_adjust_rotation: BoolProperty(
         name="同时修正持握骨朝向",

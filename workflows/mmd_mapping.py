@@ -15,7 +15,6 @@ from ..utils.constants import (
     POSE_SPACE_PROP,
     POSE_TPOSE,
     REFERENCE_GROUP_PROP,
-    THIRD_PERSON,
 )
 from ..presets.mapping_profiles import (
     alias_lookup as profile_alias_lookup,
@@ -23,7 +22,7 @@ from ..presets.mapping_profiles import (
     normalize_source_name,
 )
 from ..utils.reference import temporary_reference_roots
-from ..utils.utils import HD2BTError, detect_rig_kind
+from ..utils.utils import HD2BTError, require_working_armature
 from .facial_controls import is_facial_micro_control
 
 
@@ -293,7 +292,7 @@ def measure_mmd_armature(armature, mapping_profile=None):
     if missing:
         raise HD2BTError(
             "映射字典未识别到必要骨：" + "、".join(missing)
-            + "。请指定正确来源骨架或修改映射 JSON"
+            + "。请确认来源骨架，并选择或编辑对应的顶点组字典"
         )
     positions = {
         target_name: armature.matrix_world @ bone.head_local
@@ -565,21 +564,15 @@ def align_independent_head(source, target, mapping_profile=None, *, offset=-0.01
 
 
 def selected_mmd_and_hd2(context, explicit_source=None, rig_kind_override="AUTO"):
-    # 1.2.0：潜兵骨架有稳定的 BonesID/HD2BT 属性，直接自动识别，不再要求最后选择。
+    # 保留旧调用参数以兼容脚本；不再允许参数绕过工作骨架结构检查。
     from ..utils.utils import is_hd2_armature
 
     selected_armatures = [obj for obj in context.selected_objects if obj.type == "ARMATURE"]
     candidates = [obj for obj in selected_armatures if obj is not explicit_source and is_hd2_armature(obj)]
-    if context.active_object in candidates:
-        target = context.active_object
-    elif len(candidates) == 1:
-        target = candidates[0]
-    else:
-        target = None
-    if target is None:
-        raise HD2BTError("请同时选择来源骨架和潜兵骨架；插件会按 BonesID/HD2BT 属性自动识别潜兵骨架")
-    if detect_rig_kind(target, rig_kind_override) != THIRD_PERSON:
-        raise HD2BTError("骨骼吸附当前只支持第三人称潜兵工作骨架")
+    if len(candidates) != 1:
+        raise HD2BTError("请同时选择来源骨架和唯一一套潜兵工作骨架；存在多个候选时不会按活动对象猜测")
+    target = candidates[0]
+    require_working_armature(target)
     source = explicit_source
     if source is None:
         candidates = [obj for obj in selected_armatures if obj is not target]
@@ -621,7 +614,7 @@ def build_snap_heads(source, target, mapping_profile=None):
     if missing:
         raise HD2BTError(
             "吸附字典未识别到必要骨：" + "、".join(missing)
-            + "。请检查来源骨架或导入正确的映射 JSON"
+            + "。请确认来源骨架，并选择或编辑对应的顶点组字典"
         )
     heads = {
         target_name: _target_local_head(source, target, bone)
@@ -871,7 +864,7 @@ def snap_independent_to_hd2(
     auto_scale=True,
     mapping_profile=None,
 ):
-    """把第三人称工作骨架直接吸附到当前人物自己的关节。
+    """把潜兵工作骨架直接吸附到当前人物自己的关节。
 
     不分类、不引用任何平均体型。先锁定可见脚底做保持比例的统一缩放，再让每根
     潜兵语义骨采用该人物映射骨的真实位置。

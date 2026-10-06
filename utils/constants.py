@@ -11,11 +11,8 @@ from pathlib import Path
 PROFILE_SCHEMA_VERSION = 2
 
 THIRD_PERSON = "THIRD_PERSON"
-FIRST_PERSON = "FIRST_PERSON"
-AUTO = "AUTO"
 
 THIRD_PERSON_RIG_ID = 5556372446766824087
-FIRST_PERSON_RIG_ID = 15046329857013222381
 
 TP_SOURCE_NAME = "content/fac_helldivers/cha_avatar/avatar_helldiver_rig"
 TP_TPOSE_NAME = "avatar_helldiver_rig_t-pose"

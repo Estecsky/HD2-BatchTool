@@ -52,17 +52,16 @@ def import_reference_group(group_key):
     collection.hide_viewport = False
     collection.hide_render = True
 
-    kind = THIRD_PERSON
     pose_space = POSE_TPOSE if group_key.endswith("TPOSE") else POSE_INITIAL
     for obj in loaded:
         collection.objects.link(obj)
         obj[REFERENCE_GROUP_PROP] = group_key
         obj.hide_render = True
         obj[WORKING_RIG_PROP] = True
-    root[RIG_KIND_PROP] = kind
+    root[RIG_KIND_PROP] = THIRD_PERSON
     root[POSE_SPACE_PROP] = pose_space
     root[FULL_REST_POSE_PROP] = pose_space == POSE_INITIAL
-    if kind == THIRD_PERSON and group_key == "TP_INITIAL":
+    if group_key == "TP_INITIAL":
         root[POSE_SYSTEM_PROP] = POSE_SYSTEM_BODY_V1
         root[BODY_AXIS_SPACE_PROP] = AXIS_INITIAL
 

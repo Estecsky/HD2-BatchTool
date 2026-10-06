@@ -54,7 +54,7 @@ class HD2BT_PT_main(Panel):
             for obj in context.scene.objects)
 
         box = layout.box()
-        box.label(text="第三人称自定义骨架", icon="ARMATURE_DATA")
+        box.label(text="潜兵工作骨架", icon="ARMATURE_DATA")
         box.scale_y = 1.2
         box.prop(settings, "publish_rig_gender")
         box.operator("hd2bt.import_reference", icon="IMPORT")

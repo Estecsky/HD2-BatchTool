@@ -16,7 +16,6 @@ from .constants import (
     AXIS_INITIAL,
     AXIS_SYMMETRIC,
     BODY_AXIS_SPACE_PROP,
-    FIRST_PERSON,
     FULL_REST_POSE_PROP,
     POSE_INITIAL,
     POSE_SPACE_PROP,
@@ -29,7 +28,7 @@ from .constants import (
     body_pose_profile_path,
 )
 from .reference import temporary_reference_roots
-from .utils import HD2BTError, detect_rig_kind
+from .utils import HD2BTError, require_working_armature
 
 
 def _unit_object_transform_required(obj):
@@ -611,13 +610,8 @@ def _bake_body_pose_to_rest(obj, body_names, *, extra_names=(), transport=None):
     return len(desired_matrices or ()), error
 
 
-def _convert_pose_space(obj, direction, kind=None, *, extra_names=(), transport=None):
+def _convert_pose_space(obj, direction, *, extra_names=(), transport=None):
     """用逐骨纯旋转驱动静止骨架/网格的破坏性姿态烘焙。"""
-    kind = kind or detect_rig_kind(obj)
-    if kind == FIRST_PERSON:
-        raise HD2BTError("第一人称不使用第三人称身体 Pose 旋转表")
-    if direction not in {"TO_TPOSE", "TO_INITIAL"}:
-        raise HD2BTError(f"未知姿态转换方向：{direction}")
     profile = load_body_pose_profile()
     body_names = set(profile["body_bones"])
     current_pose = detect_body_pose_space(obj)
@@ -674,13 +668,14 @@ def _convert_pose_space(obj, direction, kind=None, *, extra_names=(), transport=
     error = max(error, hand_error)
 
     obj[POSE_SYSTEM_PROP] = POSE_SYSTEM_BODY_V1
-    obj[RIG_KIND_PROP] = kind
+    obj[RIG_KIND_PROP] = THIRD_PERSON
     bpy.context.view_layer.update()
     return changed, error
 
 
 def convert_pose_space(obj, direction, kind=None):
-    """Bake body + authored extra bones; rebase physics and roll back on failure."""
+    """Bake body + extras transactionally; legacy kind argument cannot bypass validation."""
+    require_working_armature(obj)
     if direction == "TO_INITIAL":
         # 在任何骨架、网格或物理状态改写前检查全部绑定模型；隐藏、未选中、
         # 被排除的集合也不能漏检。值为 0 或仅剩 Basis 仍代表未应用形态键。
@@ -698,9 +693,6 @@ def convert_pose_space(obj, direction, kind=None):
                 + "、".join(f"“{name}”" for name in keyed_meshes)
                 + "。请先应用或移除形态键后重试（包括 Basis、值为 0 的形态键）。"
             )
-    kind = kind or detect_rig_kind(obj)
-    if kind == FIRST_PERSON:
-        raise HD2BTError("第一人称不使用第三人称身体 Pose 旋转表")
     if direction not in {"TO_TPOSE", "TO_INITIAL"}:
         raise HD2BTError(f"未知姿态转换方向：{direction}")
     if obj.data.users != 1:
@@ -739,7 +731,7 @@ def convert_pose_space(obj, direction, kind=None):
     transport = {name: matrix.copy() for name, matrix in rest.items()}
     with physics.suspend_updates() if physics else nullcontext():
         try:
-            result = _convert_pose_space(obj, direction, kind, extra_names=extra_names, transport=transport)
+            result = _convert_pose_space(obj, direction, extra_names=extra_names, transport=transport)
             if physics:
                 physics.apply(transport)
             return result
@@ -793,9 +785,8 @@ def _palm_frame(rig, side):
 
 
 def solve_grip_bones(obj, *, adjust_rotation=False):
-    """根据手掌局部坐标与比例传递第三人称持握骨，返回每根骨的位移。"""
-    if detect_rig_kind(obj) != THIRD_PERSON:
-        raise HD2BTError("第一人称 attach_hand 骨是控制骨而非手骨子级，持握骨修正仅支持第三人称")
+    """根据手掌局部坐标与比例传递工作骨架持握骨，返回每根骨的位移。"""
+    require_working_armature(obj)
     with temporary_reference_roots("TP_INITIAL") as refs:
         reference = refs["TP_INITIAL"]
         desired = {}

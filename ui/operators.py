@@ -42,7 +42,6 @@ from ..utils.rigging import (
 )
 from ..utils.utils import (
     HD2BTError,
-    detect_rig_kind,
     is_hd2_armature,
 )
 
@@ -187,8 +186,8 @@ class HD2BT_OT_check_irregular_vertices(Operator):
 
 class HD2BT_OT_import_reference(Operator):
     bl_idname = "hd2bt.import_reference"
-    bl_label = "导入第三人称工作骨架"
-    bl_description = "导入原版第三人称骨架与模板网格；它只作为当前人物的制作骨架"
+    bl_label = "导入潜兵工作骨架"
+    bl_description = "导入原版潜兵骨架与模板网格，作为当前人物的制作骨架"
     bl_options = {"REGISTER", "UNDO"}
 
     def execute(self, context):
@@ -242,8 +241,7 @@ class HD2BT_OT_convert_pose(Operator):
     def execute(self, context):
         try:
             obj = context.active_object
-            kind = detect_rig_kind(obj, context.scene.hd2bt_settings.rig_kind_override)
-            count, error = convert_pose_space(obj, self.direction, kind=kind)
+            count, error = convert_pose_space(obj, self.direction)
             label = "烘焙 T-pose" if self.direction == "TO_TPOSE" else "初始 Pose + 原始骨轴"
             self.report(
                 {"INFO"},
@@ -271,7 +269,6 @@ class HD2BT_OT_snap_bones(Operator):
             source, target = selected_mmd_and_hd2(
                 context,
                 settings.mmd_source_armature,
-                settings.rig_kind_override,
             )
             changed, head_delta, equipment = snap_independent_to_hd2(
                 source,
@@ -310,7 +307,6 @@ class HD2BT_OT_rename_vertex_groups(Operator):
             source, target = selected_mmd_and_hd2(
                 context,
                 settings.mmd_source_armature,
-                settings.rig_kind_override,
             )
             meshes = find_bound_meshes(source, context)
             stats = rename_vertex_groups(
@@ -360,7 +356,7 @@ class HD2BT_OT_validate_mapping(Operator):
             settings = context.scene.hd2bt_settings
             profile = _active_mapping(settings)
             source, _target = selected_mmd_and_hd2(
-                context, settings.mmd_source_armature, settings.rig_kind_override
+                context, settings.mmd_source_armature
             )
             resolved = resolve_mapping_bones(source, profile)
             required = {
@@ -657,7 +653,7 @@ class HD2BT_OT_validate_authoring_metadata(Operator):
 class HD2BT_OT_fix_grip_bones(Operator):
     bl_idname = "hd2bt.fix_grip_bones"
     bl_label = "计算并调整持握骨"
-    bl_description = "根据原版手掌定位关系调整 attach_hand_r/l 与 weapon_aim；仅第三人称\n此操作为自动计算的较优位置，你仍然可自行调整位置"
+    bl_description = "根据原版手掌定位关系修正双手持握挂点，存在兼容辅助骨时同步处理\n自动计算结果可继续手动调整"
     bl_options = {"REGISTER", "UNDO"}
 
     @classmethod
