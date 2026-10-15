@@ -679,7 +679,22 @@ def _reference_hand_rest_frames(target):
         }
 
 
-def _body_frame(heads, forward_hint=None):
+def _body_lateral_bones(*head_sets):
+    """Choose the same width landmarks for every frame being compared."""
+    clavicles = ("l_clavicle", "r_clavicle")
+    # MMD shoulder bones may both start at the chest centre. Their upper-arm
+    # joints still define a usable width. Never compare that width with the
+    # other rig's clavicle-root width: doing so incorrectly scales equipment.
+    if all(
+        all(name in heads for name in clavicles)
+        and (heads[clavicles[0]] - heads[clavicles[1]]).length > 1.0e-6
+        for heads in head_sets
+    ):
+        return clavicles
+    return ("l_shoulder", "r_shoulder")
+
+
+def _body_frame(heads, forward_hint=None, *, lateral_bones=None):
     """Return a stable target-local torso frame and its dimensions.
 
     HD2 uses +X toward the character's left, +Y toward the front and +Z up in
@@ -688,8 +703,9 @@ def _body_frame(heads, forward_hint=None):
     """
     hips = heads["hips"]
     neck = heads["neck"]
-    left = heads.get("l_clavicle", heads["l_shoulder"])
-    right = heads.get("r_clavicle", heads["r_shoulder"])
+    left_name, right_name = lateral_bones or _body_lateral_bones(heads)
+    left = heads[left_name]
+    right = heads[right_name]
     x_axis = left - right
     z_axis = neck - hips
     if x_axis.length <= 1.0e-6 or z_axis.length <= 1.0e-6:
@@ -805,8 +821,11 @@ def build_equipment_heads(source, target, body_heads):
         return {}, {"method": "unavailable", "forward": 0.0, "down": 0.0}
     new_heads = dict(old_heads)
     new_heads.update(body_heads)
-    old_frame = _body_frame(old_heads)
-    new_frame = _body_frame(new_heads, Vector(old_frame["basis"].col[1]))
+    lateral_bones = _body_lateral_bones(old_heads, new_heads)
+    old_frame = _body_frame(old_heads, lateral_bones=lateral_bones)
+    new_frame = _body_frame(
+        new_heads, Vector(old_frame["basis"].col[1]), lateral_bones=lateral_bones,
+    )
     old_inverse = old_frame["basis"].inverted()
     shoulder_scale = new_frame["shoulder_width"] / max(old_frame["shoulder_width"], 1.0e-6)
     torso_scale = new_frame["torso_length"] / max(old_frame["torso_length"], 1.0e-6)
