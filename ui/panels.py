@@ -57,6 +57,9 @@ class HD2BT_PT_main(Panel):
         box.label(text="潜兵工作骨架", icon="ARMATURE_DATA")
         box.scale_y = 1.2
         box.prop(settings, "publish_rig_gender")
+        shape_key_row = box.row()
+        shape_key_row.enabled = False
+        shape_key_row.prop(settings, "shape_key_export_mode")
         box.operator("hd2bt.import_reference", icon="IMPORT")
         row = box.row(align=True)
         op = row.operator("hd2bt.convert_pose", text="转为烘焙 T-pose")
@@ -127,6 +130,7 @@ class HD2BT_PT_main(Panel):
         scale_options.enabled = settings.auto_scale_character
         scale_options.prop(settings, "head_alignment_offset")
         box.prop(settings, "unmapped_weight_mode", text="未映射权重")
+        box.prop(settings, "rebalance_arm_weights")
         row = box.row(align=True)
         row.operator("hd2bt.snap_bones", text="骨骼吸附")
         row.operator("hd2bt.rename_vertex_groups", text="顶点组重命名+重绑")

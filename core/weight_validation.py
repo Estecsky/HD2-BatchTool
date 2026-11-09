@@ -70,8 +70,9 @@ def mesh_weight_issues(obj, bone_names, *, context=None, warnings=None):
     """副本权重预处理后返回 {源顶点索引: 原因}，不改变源权重/拓扑。
 
     独立保存不烘焙 Armature。这里只复制权重处理，不应用修改器或拆边：
-    支持范围内拆边/三角化只复制顶点权重，故源索引可直接定位。额外
-    修改器/形态键需由调用者拒绝，不对生成顶点猜测原始索引。
+    支持范围内拆边/三角化只复制顶点权重，故源索引可直接定位。
+    形态键共享源顶点/权重，故不影响定位；额外修改器需由调用者拒绝，
+    不对生成顶点猜测原始索引。
     """
     import bpy
     context = context or bpy.context
@@ -98,8 +99,9 @@ def mesh_weight_issues(obj, bone_names, *, context=None, warnings=None):
             selected.select_set(False)
         copy.select_set(True)
         context.view_layer.objects.active = copy
+        masks = {key.vertex_group for key in data.shape_keys.key_blocks} if data.shape_keys else set()
         for group in list(copy.vertex_groups):
-            if group.name in METADATA_GROUPS and group.name not in bone_names:
+            if group.name in (METADATA_GROUPS | masks) and group.name not in bone_names:
                 copy.vertex_groups.remove(group)
         # PrepareMesh 在处理权重前先在编辑模式选择所有可见点；保留隐藏
         # 状态、锁组与 paint mask，不用数学近似猜测 Blender 的行为。

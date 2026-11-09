@@ -80,6 +80,13 @@ class HD2BT_Settings(PropertyGroup):
         default="UNSET",
         description="仅为发布声明，不改变导入的工作骨架；最终保存 Mod 时写入运行时包",
     )
+    shape_key_export_mode: EnumProperty(
+        name="导出形态键",
+        items=(("DISABLED", "不导出", "公开版暂不开放", 0),),
+        default="DISABLED",
+        description="公开版暂不开放",
+        get=lambda _settings: 0,
+    )
     mmd_source_armature: PointerProperty(
         name="来源骨架",
         type=Object,
@@ -130,6 +137,14 @@ class HD2BT_Settings(PropertyGroup):
             ),
         ),
         default="KEEP",
+    )
+    rebalance_arm_weights: BoolProperty(
+        name="手臂过渡修正",
+        default=False,
+        description=(
+            "顶点组重命名后，按原潜兵肩—肘—腕分布修正手臂权重；"
+            "关闭时跳过此修正，保留重命名与合并后的权重。关闭不会还原已做的修正"
+        ),
     )
     auto_scale_character: BoolProperty(
         name="人物统一缩放",

@@ -590,6 +590,22 @@ def _join_region_objects(objects, region, error_tolerance=CUT_NORMAL_ERROR_TOLER
     if len(objects) == 1:
         result = objects[0]
     else:
+        # Blender Join 按键名合并，冲突时静默采用活动对象的默认值/相对键/遮罩。
+        # 仅拒绝实际不能无损合并的冲突，普通同名键和无形态键网格仍可一起切分。
+        signatures = {}
+        for obj in objects:
+            keys = obj.data.shape_keys
+            if keys is None:
+                continue
+            for key in keys.key_blocks[1:]:
+                signature = (keys.use_relative, key.relative_key.name, key.vertex_group,
+                             key.value, key.mute, key.slider_min, key.slider_max)
+                previous = signatures.setdefault(key.name, (signature, obj.name))
+                if previous[0] != signature:
+                    raise HD2BTError(
+                        f"{previous[1]} 与 {obj.name} 的同名形态键“{key.name}”设置不同，"
+                        "无法无损合并；请统一默认值、相对键及遮罩，或为独立形态键改名"
+                    )
         bpy.ops.object.select_all(action="DESELECT")
         for obj in objects:
             obj.hide_set(False)
@@ -623,13 +639,13 @@ def _selected_meshes(context, target):
         return selected
     previous_sources = [
         obj
-        for obj in bpy.data.objects
+        for obj in context.scene.objects
         if obj.type == "MESH" and bool(obj.get("HD2BT_AutoSplitSource"))
     ]
     if previous_sources:
         return previous_sources
     bound = []
-    for obj in bpy.data.objects:
+    for obj in context.scene.objects:
         if obj.type != "MESH" or obj.get("HD2BT_ExportTemplate"):
             continue
         if _cut_region(obj) in VISIBLE_PARTS:
@@ -669,6 +685,8 @@ def remove_empty_vertex_groups(mesh, epsilon=1.0e-8):
     empty_groups = [
         group for group in mesh.vertex_groups
         if group.index not in weighted_indices
+        and not (mesh.data.shape_keys and any(
+            key.vertex_group == group.name for key in mesh.data.shape_keys.key_blocks))
     ]
     for group in empty_groups:
         mesh.vertex_groups.remove(group)
@@ -734,6 +752,8 @@ def auto_split_independent_character(context, target, *, physics_aware=False):
     except ValueError as exc:
         raise HD2BTError(str(exc)) from exc
     sources = _selected_meshes(context, target)
+    from ..core.morph_policy import require_shape_key_export
+    require_shape_key_export(sources)
     mark_parts = bool(getattr(settings, "cut_auto_mark_parts", False))
     difference_logic = getattr(settings, "cut_difference_logic", "FREE")
     base_group = getattr(settings, "base_group_name", "基础组")
@@ -770,7 +790,7 @@ def auto_split_independent_character(context, target, *, physics_aware=False):
     # 没有成功法向标记的残件，绝不触碰用户手切对象或已完成结果。
     incomplete = [
         obj
-        for obj in bpy.data.objects
+        for obj in context.scene.objects
         if obj.type == "MESH"
         and obj.name.startswith("HD2BT_")
         and _cut_region(obj) in VISIBLE_PARTS

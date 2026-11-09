@@ -26,6 +26,7 @@ from ..core.authoring_metadata import (
 )
 from .blender_lifecycle import register_classes, unregister_classes
 from ..core.weight_validation import mesh_weight_issues
+from ..core.morph_policy import require_shape_key_export
 from ..core.free_variants import active_option, ensure_groups, find_group, move_option, remove_option, validate_scene_free_lists
 from ..workflows.mmd_mapping import (
     find_bound_meshes,
@@ -99,6 +100,7 @@ class HD2BT_OT_check_irregular_vertices(Operator):
     def execute(self, context):
         try:
             meshes = [obj for obj in context.selected_objects if obj.type == 'MESH']
+            require_shape_key_export(meshes)
             # 在切换模式或修改选择前完整检查权限及共享数据的骨组语义。
             # 不猜无骨架网格的骨名，也不更改其绑定、隐藏或可选择状态。
             entries = []
@@ -112,8 +114,6 @@ class HD2BT_OT_check_irregular_vertices(Operator):
                     raise HD2BTError(f"网格“{obj.name}”是链接/覆盖数据，请先转为本地可编辑数据")
                 if obj.hide_select or not obj.visible_get(view_layer=context.view_layer):
                     raise HD2BTError(f"网格“{obj.name}”不可见或被锁定选择，请先解除限制")
-                if obj.data.shape_keys is not None:
-                    raise HD2BTError(f"网格“{obj.name}”有形态键，SDK 会在网格级拒绝保存；这不是顶点权重错误")
                 if any(modifier.type != 'ARMATURE' for modifier in obj.modifiers):
                     raise HD2BTError(f"网格“{obj.name}”有额外修改器，无法可靠映射导出顶点；请先处理修改器再检查")
                 armatures = [modifier.object for modifier in obj.modifiers
@@ -315,6 +315,7 @@ class HD2BT_OT_rename_vertex_groups(Operator):
                 meshes,
                 mapping_profile=mapping,
                 unmapped_mode=settings.unmapped_weight_mode,
+                rebalance_arm_weights=settings.rebalance_arm_weights,
             )
             metadata_count, template_name = inherit_game_export_metadata(target, meshes)
             transfer_report = stats.get('physics_transfer')
@@ -327,6 +328,10 @@ class HD2BT_OT_rename_vertex_groups(Operator):
                 f"；已从 {template_name} 继承游戏导出元数据"
                 if metadata_count else ""
             )
+            arm_text = (
+                f"按潜兵过渡修正手臂 {stats['arm_vertices_rebalanced']} 点，"
+                if settings.rebalance_arm_weights else "手臂过渡修正已关闭，"
+            )
             self.report(
                 {"INFO"},
                 f"处理 {stats['meshes']} 个网格：重命名 {stats['renamed']}，"
@@ -334,7 +339,7 @@ class HD2BT_OT_rename_vertex_groups(Operator):
                 f"省略面部微表情骨 {len(stats.get('facial_controls_merged', []))}，"
                 f"父链合并 {stats['custom_groups_collapsed']}，"
                 f"清理空顶点组 {stats['utility_groups_removed']}，"
-                f"按潜兵过渡修正手臂 {stats['arm_vertices_rebalanced']} 点，"
+                f"{arm_text}"
                 f"重绑 {stats['rebound']}{metadata_text}",
             )
             return {"FINISHED"}

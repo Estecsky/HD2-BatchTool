@@ -29,6 +29,15 @@ from .constants import (
 )
 from .reference import temporary_reference_roots
 from .utils import HD2BTError, require_working_armature
+from ..core.morph_policy import require_shape_key_export
+
+
+def _require_bound_shape_key_export(armature):
+    require_shape_key_export(
+        mesh for mesh in bpy.context.scene.objects if mesh.type == 'MESH'
+        and (mesh.parent == armature or any(modifier.type == 'ARMATURE' and modifier.object == armature
+                                          for modifier in mesh.modifiers))
+    )
 
 
 def _unit_object_transform_required(obj):
@@ -75,13 +84,19 @@ def _layer_collection_paths(layer_collection, target_collections, path=()):
 def _make_object_mode_accessible(obj):
     """临时解除对象及其集合在当前 View Layer 中的隐藏/排除状态。"""
     view_layer = bpy.context.view_layer
-    if obj.name not in view_layer.objects:
-        raise HD2BTError(f"对象不在当前视图层中，无法处理：{obj.name}")
+    if obj.name not in bpy.context.scene.objects:
+        raise HD2BTError(f"对象不在当前场景中，无法处理：{obj.name}")
     collection_states = []
     for collection in obj.users_collection:
         collection_states.append((collection, collection.hide_viewport))
         collection.hide_viewport = False
+    # exclude 修改会递归影响子集合；先保存整棵树，才能恢复未参与操作的兄弟集合。
     layer_states = []
+    pending = [view_layer.layer_collection]
+    while pending:
+        layer_collection = pending.pop()
+        layer_states.append((layer_collection, layer_collection.exclude, layer_collection.hide_viewport))
+        pending.extend(reversed(list(layer_collection.children)))
     seen = set()
     for path in _layer_collection_paths(
         view_layer.layer_collection, set(obj.users_collection)
@@ -91,10 +106,8 @@ def _make_object_mode_accessible(obj):
             if pointer in seen:
                 continue
             seen.add(pointer)
-            layer_states.append(
-                (layer_collection, layer_collection.exclude, layer_collection.hide_viewport)
-            )
-            layer_collection.exclude = False
+            if layer_collection.exclude:
+                layer_collection.exclude = False
             layer_collection.hide_viewport = False
     object_state = (obj.hide_viewport, obj.hide_get(view_layer=view_layer))
     obj.hide_viewport = False
@@ -107,8 +120,11 @@ def _restore_object_visibility(obj, state):
     collection_states, layer_states, object_state = state
     obj.hide_viewport = object_state[0]
     obj.hide_set(object_state[1], view_layer=bpy.context.view_layer)
-    for layer_collection, excluded, hidden in reversed(layer_states):
-        layer_collection.exclude = excluded
+    for layer_collection, excluded, hidden in layer_states:
+        # Blender 对父集合重复写 exclude=False 也可能递归解除子集合排除。
+        # 父集合先恢复、子集合再恢复，且仅写真实变化，保留子/兄弟集合的独立状态。
+        if layer_collection.exclude != excluded:
+            layer_collection.exclude = excluded
         layer_collection.hide_viewport = hidden
     for collection, hidden in collection_states:
         collection.hide_viewport = hidden
@@ -130,7 +146,7 @@ def _capture_deformed_mesh_coordinates(armature, desired_matrices=None):
         obj
         for obj in bpy.data.objects
         if obj.type == "MESH"
-        and obj.name in bpy.context.view_layer.objects
+        and obj.name in bpy.context.scene.objects
         and any(
             modifier.type == "ARMATURE" and modifier.object == armature
             for modifier in obj.modifiers
@@ -138,6 +154,7 @@ def _capture_deformed_mesh_coordinates(armature, desired_matrices=None):
     ]
     if not bound_meshes:
         return {}
+    require_shape_key_export(bound_meshes)
 
     shared_data = {}
     for mesh_obj in bound_meshes:
@@ -193,7 +210,8 @@ def _capture_deformed_mesh_coordinates(armature, desired_matrices=None):
                 shape_state = (
                     mesh_obj.active_shape_key_index,
                     mesh_obj.show_only_shape_key,
-                    [float(block.value) for block in shape_keys.key_blocks],
+                    [(float(block.value), block.mute, block.vertex_group)
+                     for block in shape_keys.key_blocks],
                 )
             mesh_states.append(
                 (mesh_obj, visibility_state, modifier_states, shape_state)
@@ -206,6 +224,12 @@ def _capture_deformed_mesh_coordinates(armature, desired_matrices=None):
 
             key_coordinates = []
             key_count = len(shape_keys.key_blocks) if shape_keys is not None else 1
+            if shape_keys is not None:
+                # show_only_shape_key 仍受 mute/顶点组遮罩影响。烘焙需要每个键的
+                # 原始坐标；保留遮罩定义，不能把它二次乘进坐标或将静音键烘成 Basis。
+                for block in shape_keys.key_blocks:
+                    block.mute = False
+                    block.vertex_group = ""
             for key_index in range(key_count):
                 if shape_keys is not None:
                     mesh_obj.active_shape_key_index = key_index
@@ -233,8 +257,10 @@ def _capture_deformed_mesh_coordinates(armature, desired_matrices=None):
                 active_index, show_only, values = shape_state
                 mesh_obj.active_shape_key_index = active_index
                 mesh_obj.show_only_shape_key = show_only
-                for block, value in zip(mesh_obj.data.shape_keys.key_blocks, values):
+                for block, (value, mute, vertex_group) in zip(mesh_obj.data.shape_keys.key_blocks, values):
                     block.value = value
+                    block.mute = mute
+                    block.vertex_group = vertex_group
             _restore_object_visibility(mesh_obj, visibility_state)
         for pose_bone in armature.pose.bones:
             pose_bone.matrix_basis = pose_basis[pose_bone.name]
@@ -676,23 +702,7 @@ def _convert_pose_space(obj, direction, *, extra_names=(), transport=None):
 def convert_pose_space(obj, direction, kind=None):
     """Bake body + extras transactionally; legacy kind argument cannot bypass validation."""
     require_working_armature(obj)
-    if direction == "TO_INITIAL":
-        # 在任何骨架、网格或物理状态改写前检查全部绑定模型；隐藏、未选中、
-        # 被排除的集合也不能漏检。值为 0 或仅剩 Basis 仍代表未应用形态键。
-        keyed_meshes = sorted(
-            mesh.name for mesh in bpy.data.objects
-            if mesh.type == 'MESH' and mesh.data.shape_keys is not None
-            and (mesh.parent == obj or any(
-                modifier.type == 'ARMATURE' and modifier.object == obj
-                for modifier in mesh.modifiers
-            ))
-        )
-        if keyed_meshes:
-            raise HD2BTError(
-                "转回初态 + 原始骨轴已取消：绑定模型存在未应用的形态键："
-                + "、".join(f"“{name}”" for name in keyed_meshes)
-                + "。请先应用或移除形态键后重试（包括 Basis、值为 0 的形态键）。"
-            )
+    _require_bound_shape_key_export(obj)
     if direction not in {"TO_TPOSE", "TO_INITIAL"}:
         raise HD2BTError(f"未知姿态转换方向：{direction}")
     if obj.data.users != 1:
@@ -708,7 +718,7 @@ def convert_pose_space(obj, direction, kind=None):
     if physics:
         extra_names.update(physics.required_bones)
     meshes = [mesh for mesh in bpy.data.objects if mesh.type == 'MESH'
-              and mesh.name in bpy.context.view_layer.objects
+              and mesh.name in bpy.context.scene.objects
               and any(m.type == 'ARMATURE' and m.object == obj for m in mesh.modifiers)]
     # 用户手工新增但未打标签的加权骨也必须同步；控制骨不无差别烘焙。
     for mesh in meshes:
@@ -787,6 +797,7 @@ def _palm_frame(rig, side):
 def solve_grip_bones(obj, *, adjust_rotation=False):
     """根据手掌局部坐标与比例传递工作骨架持握骨，返回每根骨的位移。"""
     require_working_armature(obj)
+    _require_bound_shape_key_export(obj)
     with temporary_reference_roots("TP_INITIAL") as refs:
         reference = refs["TP_INITIAL"]
         desired = {}

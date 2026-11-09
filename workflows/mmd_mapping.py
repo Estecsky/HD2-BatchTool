@@ -23,6 +23,7 @@ from ..presets.mapping_profiles import (
 )
 from ..utils.reference import temporary_reference_roots
 from ..utils.utils import HD2BTError, require_working_armature
+from ..core.morph_policy import require_shape_key_export
 from .facial_controls import is_facial_micro_control
 
 
@@ -336,7 +337,7 @@ def _source_transform_roots(source):
     """找出人物骨架与绑定网格的最上层对象，供整体头高对齐使用。"""
 
     objects = {source}
-    for obj in bpy.data.objects:
+    for obj in bpy.context.scene.objects:
         if obj.type != "MESH":
             continue
         if obj.parent is source or any(
@@ -435,7 +436,7 @@ def _ground_anchor(anchor_world, meshes, profile, up_axis):
 
 def _source_character_meshes(source):
     meshes = list(_bound_meshes(source))
-    for obj in bpy.data.objects:
+    for obj in bpy.context.scene.objects:
         if (
             obj.type == "MESH"
             and obj.get("HD2BT_SourceArmature") == source.name
@@ -756,7 +757,7 @@ def _percentile(values, fraction):
 
 def _bound_meshes(source):
     return [
-        obj for obj in bpy.data.objects
+        obj for obj in bpy.context.scene.objects
         if obj.type == "MESH" and (
             obj.parent is source
             or any(mod.type == "ARMATURE" and mod.object is source for mod in obj.modifiers)
@@ -889,6 +890,7 @@ def snap_independent_to_hd2(
     潜兵语义骨采用该人物映射骨的真实位置。
     """
 
+    require_shape_key_export(list(_bound_meshes(source)) + list(_bound_meshes(target)))
     mapping_profile = mapping_profile or load_mapping_profile()
     if auto_scale:
         head_delta = align_independent_head(
@@ -978,11 +980,33 @@ def snap_independent_to_hd2(
     return changed, head_delta, equipment_stats
 
 
+def _preserve_shape_key_masks(mesh, changed_groups):
+    """骨组改名/合并/重分配前另存被形态键引用的权重，保留原遮罩语义。"""
+    if mesh.data.shape_keys is None:
+        return
+    masks = {key.vertex_group for key in mesh.data.shape_keys.key_blocks}
+    for name in sorted(masks.intersection(changed_groups)):
+        original = mesh.vertex_groups.get(name)
+        if original is None:
+            continue
+        saved = mesh.vertex_groups.new(name=f"HD2BT_MorphMask_{name}")
+        for vertex in mesh.data.vertices:
+            for membership in vertex.groups:
+                if membership.group == original.index:
+                    saved.add([vertex.index], membership.weight, "REPLACE")
+                    break
+        for key in mesh.data.shape_keys.key_blocks:
+            if key.vertex_group == name:
+                key.vertex_group = saved.name
+
+
 def _apply_group_remap(mesh, pending):
     """单次扫描网格，批量合并大量来源组，避免组数×顶点数的重复遍历。"""
 
     if not pending:
         return 0, 0
+    _preserve_shape_key_masks(mesh, {group.name for group, _, _ in pending}
+                             | {target_name for _, target_name, _ in pending})
     rows_by_index = {
         group.index: (group, target_name)
         for group, target_name, _collapsed in pending
@@ -1369,13 +1393,17 @@ def rename_vertex_groups(
     mapping_profile=None,
     *,
     unmapped_mode="KEEP",
+    rebalance_arm_weights=False,
 ):
     """转换字典权重，并按用户选择保留或父链合并未映射骨权重。
 
     ``COLLAPSE_TO_PARENT`` 只处理名称能解析到来源骨架的顶点组；沿来源骨父链找到
     最近的已映射骨后合并。非骨骼辅助组和没有已映射祖先的骨组仍原样保留。
+    手臂过渡修正仅在显式开启 ``rebalance_arm_weights`` 时执行。
     """
 
+    meshes = list(meshes)
+    require_shape_key_export(meshes)
     profile = mapping_profile or load_mapping_profile()
     if unmapped_mode not in {"KEEP", "COLLAPSE_TO_PARENT"}:
         raise HD2BTError(f"未知未映射权重处理模式：{unmapped_mode}")
@@ -1484,8 +1512,9 @@ def rename_vertex_groups(
         merged += mesh_merged
         collapsed += sum(1 for _group, _target, value in pending if value)
         weighted_names = _weighted_group_names(mesh)
+        shape_masks = {key.vertex_group for key in mesh.data.shape_keys.key_blocks} if mesh.data.shape_keys else set()
         for group in list(mesh.vertex_groups):
-            if group.name in target.data.bones or group.name in weighted_names:
+            if group.name in target.data.bones or group.name in weighted_names or group.name in shape_masks:
                 continue
             if normalize_bone_name(group.name) not in source_group_bones:
                 continue
@@ -1495,7 +1524,10 @@ def rename_vertex_groups(
             utility_removed += 1
         # 中文注释：重命名完成后目标组才稳定存在；此时只重新分配四个手臂组的
         # 原总权重，手掌、手指、锁骨以及其他自定义组逐项保持不变。
-        arm_vertices_rebalanced += rebalance_hd2_arm_weights(target, [mesh])
+        if rebalance_arm_weights:
+            _preserve_shape_key_masks(mesh, {f"{side}_{part}" for side in ("l", "r")
+                                            for part in ("shoulder", "shoulder_twist", "elbow", "hand_twist")})
+            arm_vertices_rebalanced += rebalance_hd2_arm_weights(target, [mesh])
         for modifier in mesh.modifiers:
             if modifier.type == "ARMATURE" and modifier.object is source:
                 modifier.object = target
@@ -1535,7 +1567,7 @@ def inherit_game_export_metadata(target, meshes):
     if not missing:
         return 0, None
     candidates = []
-    for obj in bpy.data.objects:
+    for obj in bpy.context.scene.objects:
         if obj.type != "MESH" or obj in meshes:
             continue
         bound = obj.parent is target or any(
@@ -1563,7 +1595,7 @@ def find_bound_meshes(source, context):
     if selected:
         return selected
     result = []
-    for obj in bpy.data.objects:
+    for obj in context.scene.objects:
         if obj.type != "MESH":
             continue
         if (
