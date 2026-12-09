@@ -155,5 +155,11 @@ def avatar_source_rest_locals(armature):
                 raise HD2BTError(
                     f"工作骨架 {bone.name} 的父级与原版 Avatar 不一致"
                 )
-            result[bone.name] = _matrix34_values(_local_matrix(original))
+            # 早于内嵌 Rest 的作者工程按旧初态恢复，尤其要保留手轴与 g_body。
+            if "HD2BT_AvatarSteamBuild" not in armature and "HD2BT_LegacySourceRestLocal" in original:
+                result[bone.name] = tuple(original["HD2BT_LegacySourceRestLocal"])
+            elif SOURCE_REST_LOCAL_PROP in original:
+                result[bone.name] = tuple(original[SOURCE_REST_LOCAL_PROP])
+            else:
+                result[bone.name] = _matrix34_values(_local_matrix(original))
         return result

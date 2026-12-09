@@ -3,10 +3,9 @@ from collections import Counter, defaultdict
 
 
 PARTS = ('Head', 'LeftArm', 'RightArm', 'Torso', 'Hips', 'LeftLeg', 'RightLeg')
-# HD2AvatarSourceSkeleton1 Profile contract. Working-rig source markers include
-# 37 extra scene helpers, so they cannot define the runtime's base slot budget.
-# A cross-module regression compares this set to AQSDK's avatar_source.json.
-AVATAR_PROFILE_BONES = frozenset(
+# Public animation channels are independent of the full Unit scene graph.
+# Older authored rigs can omit the utility slot introduced in build 26926980.
+LEGACY_AVATAR_PROFILE_BONES = frozenset(
     ('boss', 'spine1', 'spine2', 'chest', 'neck', 'head', 'hips', 'root',
      'support_mg', 'attach_intelpad', 'attach_samplepouch')
     + tuple(f'{side}_{name}' for side in ('l', 'r') for name in
@@ -14,6 +13,8 @@ AVATAR_PROFILE_BONES = frozenset(
              'thigh', 'knee', 'foot', 'ball', 'toe'))
     + tuple(f'{side}_{finger}_finger{joint}' for side in ('l', 'r')
             for finger in ('thumb', 'index', 'middle', 'ring', 'pinky') for joint in (1, 2, 3)))
+AVATAR_PROFILE_BONES = LEGACY_AVATAR_PROFILE_BONES | {'attach_utility_slot'}
+
 # Working-rig anchors, never substring guesses about accessory names.
 ATTACHMENT_PARTS = dict(head='Head', Head='Head', neck='Torso', Neck='Torso',
     chest='Torso', spine1='Torso', spine2='Torso', boss='Torso', hips='Hips', Hip='Hips',
@@ -72,8 +73,8 @@ def plan_physics_cut(faces, project, native_bones=(), *, bone_limit=256,
                      head_bones=('head', 'Head'), custom_bones=()):
     """Keep chain/link clusters and custom FK footprints in their attached part.
 
-    native_bones is the exporter's canonical Avatar Profile set (63), NOT all
-    non-custom scene nodes. Production Profiles select weighted/logical/collider
+    native_bones includes public Avatar Profile channels present on the rig.
+    Production Profiles select weighted/logical/collider
     bones without ancestor closure; SceneGraph ancestors use a separate palette.
     """
     chains = {c['name']: c for c in project.get('chains', ())}

@@ -80,13 +80,13 @@ class HD2BT_Settings(PropertyGroup):
         default="UNSET",
         description="仅为发布声明，不改变导入的工作骨架；最终保存 Mod 时写入运行时包",
     )
-    shape_key_export_mode: EnumProperty(
-        name="导出形态键",
-        items=(("DISABLED", "不导出", "公开版暂不开放", 0),),
-        default="DISABLED",
-        description="公开版暂不开放",
-        get=lambda _settings: 0,
-    )
+    # shape_key_export_mode: EnumProperty(
+    #     name="导出形态键",
+    #     items=(("DISABLED", "不导出", "暂未实现", 0),),
+    #     default="DISABLED",
+    #     description="暂未实现",
+    #     get=lambda _settings: 0,
+    # )
     mmd_source_armature: PointerProperty(
         name="来源骨架",
         type=Object,

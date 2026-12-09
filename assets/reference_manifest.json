@@ -1,7 +1,15 @@
 {
   "schema_version": 1,
   "source": "bundled_hd2_reference.blend",
-  "generated_utc": "2026-09-12T17:56:15Z",
+  "third_person_source": {
+    "steam_build": 26926980,
+    "unit_sha256": "7e9f2db9f36eab58b62b47ed651f66fe19b6869c45ca86746c30ef87f324e7de",
+    "bones_sha256": "ff90ba5c196684152a84bdec6e01ec147155cb77ffa120e52545763c29ab765e",
+    "transform_count": 108,
+    "animated_bone_count": 91,
+    "unit_hash_order_property": "HD2SDK_OriginalTransformHashes",
+    "animation_hash_order_property": "HD2SDK_OriginalAnimatedBoneHashes"
+  },
   "bone_annotation_schema": "HD2BoneAnnotations1",
   "bone_annotation_property": "HD2BT_BoneLabelCN",
   "source_bone_property": "HD2BT_WorkRigSourceBone",
@@ -13,7 +21,7 @@
         "content/fac_helldivers/cha_avatar/avatar_helldiver_lod0"
       ],
       "rig_id": "5556372446766824087",
-      "bone_count": 100,
+      "bone_count": 108,
       "child_vertex_counts": {
         "content/fac_helldivers/cha_avatar/avatar_helldiver_lod0": 27355
       }
@@ -24,7 +32,7 @@
         "content/fac_helldivers/cha_avatar/avatar_helldiver_lod0.001"
       ],
       "rig_id": "5556372446766824087",
-      "bone_count": 100,
+      "bone_count": 108,
       "child_vertex_counts": {
         "content/fac_helldivers/cha_avatar/avatar_helldiver_lod0.001": 27355
       }

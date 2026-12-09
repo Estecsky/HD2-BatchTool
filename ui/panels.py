@@ -57,9 +57,9 @@ class HD2BT_PT_main(Panel):
         box.label(text="潜兵工作骨架", icon="ARMATURE_DATA")
         box.scale_y = 1.2
         box.prop(settings, "publish_rig_gender")
-        shape_key_row = box.row()
-        shape_key_row.enabled = False
-        shape_key_row.prop(settings, "shape_key_export_mode")
+        # shape_key_row = box.row()
+        # shape_key_row.enabled = False
+        # shape_key_row.prop(settings, "shape_key_export_mode")
         box.operator("hd2bt.import_reference", icon="IMPORT")
         row = box.row(align=True)
         op = row.operator("hd2bt.convert_pose", text="转为烘焙 T-pose")

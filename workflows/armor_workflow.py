@@ -701,7 +701,7 @@ def _physics_face_plans(sources, target, plans):
     from ..utils.addon_bridge import companion_module
     adapter_v1 = companion_module("PHYSBONE", "physbone.blender.adapter_v1", error_type=HD2BTError)
     ownership = companion_module("PHYSBONE", "physbone.blender.ownership", error_type=HD2BTError)
-    from .physics_cut import plan_physics_cut, AVATAR_PROFILE_BONES
+    from .physics_cut import AVATAR_PROFILE_BONES, LEGACY_AVATAR_PROFILE_BONES, plan_physics_cut
     issues = ownership.canonical_issues(target)
     if issues:
         raise HD2BTError('物理项目需要修复：' + '；'.join(str(issue) for issue in issues))
@@ -723,10 +723,12 @@ def _physics_face_plans(sources, target, plans):
             faces.append(dict(label=labels[polygon.index], bones=set(totals), bone_weights=dict(totals)))
         spans.append((start, len(faces)))
     from ..utils.reference import avatar_source_rest_locals
-    if not AVATAR_PROFILE_BONES.issubset(avatar_source_rest_locals(target)):
+    source_rest = avatar_source_rest_locals(target)
+    required_native = AVATAR_PROFILE_BONES if target.get('HD2BT_AvatarSteamBuild') else LEGACY_AVATAR_PROFILE_BONES
+    if not required_native.issubset(source_rest):
         raise HD2BTError('工作骨架缺少公共 Avatar Profile 骨；原网格未改动')
     labels, report = plan_physics_cut(faces, document,
-        AVATAR_PROFILE_BONES,
+        AVATAR_PROFILE_BONES.intersection(source_rest),
         custom_bones=[b.name for b in target.data.bones if b.get('HD2BT_CustomBone')])
     protected = set(report['protected_faces'])
     result = []
