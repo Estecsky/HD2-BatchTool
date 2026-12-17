@@ -80,13 +80,13 @@ class HD2BT_Settings(PropertyGroup):
         default="UNSET",
         description="仅为发布声明，不改变导入的工作骨架；最终保存 Mod 时写入运行时包",
     )
-    # shape_key_export_mode: EnumProperty(
-    #     name="导出形态键",
-    #     items=(("DISABLED", "不导出", "暂未实现", 0),),
-    #     default="DISABLED",
-    #     description="暂未实现",
-    #     get=lambda _settings: 0,
-    # )
+    shape_key_export_mode: EnumProperty(
+        name="导出形态键",
+        items=(("DISABLED", "不导出", "拒绝带形态键的模型，包括仅有 Basis 的模型", 0),
+               ("ENABLED", "导出", "保留相对形态键，并通过 SDK 独立封包导出 .hd2morph 配套", 1)),
+        default="DISABLED",
+        description="与 SDK 共用当前场景的设置。合并纯 Patch 时，每个 Unit 最多支持 9 个有效形态键，请将配套材质与模型放在一起",
+    )
     mmd_source_armature: PointerProperty(
         name="来源骨架",
         type=Object,

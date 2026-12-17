@@ -1,6 +1,6 @@
 """HD2 Batch Tool 的唯一版本源。"""
 
-VERSION = (0, 9, 6)
+VERSION = (0, 9, 7)
 PRERELEASE = ()
 # PRERELEASE = ("dev", 1)
 

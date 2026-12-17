@@ -755,7 +755,7 @@ def auto_split_independent_character(context, target, *, physics_aware=False):
         raise HD2BTError(str(exc)) from exc
     sources = _selected_meshes(context, target)
     from ..core.morph_policy import require_shape_key_export
-    require_shape_key_export(sources)
+    require_shape_key_export(sources, context.scene)
     mark_parts = bool(getattr(settings, "cut_auto_mark_parts", False))
     difference_logic = getattr(settings, "cut_difference_logic", "FREE")
     base_group = getattr(settings, "base_group_name", "基础组")

@@ -100,7 +100,7 @@ class HD2BT_OT_check_irregular_vertices(Operator):
     def execute(self, context):
         try:
             meshes = [obj for obj in context.selected_objects if obj.type == 'MESH']
-            require_shape_key_export(meshes)
+            require_shape_key_export(meshes, context.scene)
             # 在切换模式或修改选择前完整检查权限及共享数据的骨组语义。
             # 不猜无骨架网格的骨名，也不更改其绑定、隐藏或可选择状态。
             entries = []
@@ -216,7 +216,7 @@ class HD2BT_OT_convert_pose(Operator):
             (
                 "TO_INITIAL",
                 "转回初始 Pose + 原始骨轴（破坏性）",
-                "先把自定义 T-pose 逐骨折回初态并烘焙网格，再恢复原版骨轴；绑定模型须先应用或移除形态键；只能用 Undo 撤回",
+                "先把自定义 T-pose 逐骨折回初态并同步转换所有形态键，再恢复原版骨轴；只能用 Undo 撤回",
             ),
         ),
         default="TO_TPOSE",
@@ -236,7 +236,7 @@ class HD2BT_OT_convert_pose(Operator):
         layout.label(text="这会重写静止骨架和所有绑定网格顶点。", icon="ERROR")
         layout.label(text="转回初始 Pose + 原始骨轴是破坏性操作，只能通过 Undo 撤回。")
         layout.label(text="请先保存工程副本，并确认当前活动对象是需要处理的自定义骨架。")
-        layout.label(text="绑定模型若仍有形态键（包括 Basis），将报错并取消操作。")
+        layout.label(text="含形态键时须将“导出形态键”设为“导出”；Basis 与全部形态键会同步转换。")
 
     def execute(self, context):
         try:
