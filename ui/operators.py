@@ -1,6 +1,7 @@
 """HD2BatchTool 的 Blender 操作符。"""
 
 import os
+import re
 import uuid
 import bpy
 import bmesh
@@ -37,6 +38,7 @@ from ..workflows.mmd_mapping import (
     snap_independent_to_hd2,
 )
 from ..utils.reference import import_reference_group
+from ..utils import equipment, equipment_preview
 from ..utils.rigging import (
     convert_pose_space,
     solve_grip_bones,
@@ -678,6 +680,239 @@ class HD2BT_OT_fix_grip_bones(Operator):
             return _report_exception(self, exc)
 
 
+class HD2BT_OT_toggle_equipment(Operator):
+    bl_idname = "hd2bt.toggle_equipment"
+    bl_label = "启用独立装备挂点"
+    bl_description = "开启时载入收纳姿态，关闭时恢复工作骨架。再次开启会保留已做的调整"
+    bl_options = {"UNDO"}
+
+    @classmethod
+    def poll(cls, context):
+        obj = equipment.target_armature(context)
+        return obj is not None and (context.mode == "OBJECT" or
+                                    (context.mode in {"EDIT_ARMATURE", "POSE"} and context.active_object == obj))
+
+    def execute(self, context):
+        obj = equipment.target_armature(context)
+        try:
+            equipment.set_enabled(obj, not obj.data.hd2bt_equipment_enabled)
+            if obj.data.hd2bt_equipment_enabled:
+                context.scene.hd2bt_settings.equipment_armature = obj
+            return {"FINISHED"}
+        except Exception as exc:
+            return _report_exception(self, exc)
+
+
+class _EquipmentAction:
+    bl_options = {"UNDO"}
+
+    @classmethod
+    def poll(cls, context):
+        obj = equipment.target_armature(context)
+        return (obj is not None and obj.data.hd2bt_equipment_enabled
+                and (context.mode == "OBJECT" or
+                     (context.mode in {"EDIT_ARMATURE", "POSE"} and context.active_object == obj)))
+
+    def execute(self, context):
+        try:
+            self.apply(context, equipment.target_armature(context))
+            return {"FINISHED"}
+        except Exception as exc:
+            return _report_exception(self, exc)
+
+
+def _preview_name_key(row):
+    return [int(part) if part.isdecimal() else part.casefold()
+            for part in re.split(r"(\d+)", row[1])]
+
+
+def _preview_items(items):
+    # 先按原目录编号，再按名称排序，保留已有枚举值和“无预览”的首位。
+    rows = [(item["unit"], item["label"], item["label"], i)
+            for i, item in enumerate(items, 1)]
+    return [_NO_MODEL] + sorted(rows, key=_preview_name_key)
+
+
+# Blender 需要在动态枚举的生命周期中保留标识符和显示字符串。
+_NO_MODEL = ("NONE", "无预览", "点击清除预览后移除当前模型", 0)
+_MODEL_ITEMS = {group: _preview_items(items) for group, items in equipment.CATALOG.items()}
+_EDITED_MODELS = {
+    unit: (unit, label, "已调整专属收纳偏移", "CHECKMARK", index)
+    for rows in _MODEL_ITEMS.values() for unit, label, _, index in rows[1:]
+}
+_PLACEMENT_ITEMS = [
+    ("manual", "手动放置（可调整挂点骨）", "保留当前位姿，固定到所选安装位置", 0),
+    ("vanilla", "原版（无变化）", "复位到原生收纳姿态和安装位置", 1),
+]
+_PRESET_ITEMS = {
+    key: (key, row["label"], row["label"], i)
+    for i, (key, row) in enumerate(equipment.PRESETS.items(), 2)
+}
+
+
+def _model_items(self, context):
+    obj = equipment.target_armature(context)
+    group = equipment.active_group(obj) if obj else "primary"
+    edits = equipment.weapon_edits(obj).get(group) if obj else None
+    if not edits:
+        return _MODEL_ITEMS[group]
+    return [_EDITED_MODELS[row[0]] if row[0] in edits else row for row in _MODEL_ITEMS[group]]
+
+
+def _preset_items(self, context):
+    obj = equipment.target_armature(context)
+    if not obj:
+        return _PLACEMENT_ITEMS
+    group = equipment.active_group(obj)
+    mount = equipment.mount_name(obj, equipment.GROUPS[group][1])
+    return _PLACEMENT_ITEMS + [
+        _PRESET_ITEMS[key] for key, row in equipment.PRESETS.items()
+        if row["slot"] == group and row["mount"] == mount
+    ]
+
+
+class HD2BT_OT_choose_preview(_EquipmentAction, Operator):
+    bl_idname = "hd2bt.choose_preview"
+    bl_label = "要预览的原版装备"
+    bl_description = "按型号或名称搜索当前挂点的装备，点击导入后替换当前预览"
+    bl_property = "unit"
+    unit: EnumProperty(name="原版装备", items=_model_items, options={"SKIP_SAVE"})
+
+    def invoke(self, context, event):
+        if self.properties.is_property_set("unit"):
+            return self.execute(context)
+        context.window_manager.invoke_search_popup(self)
+        return {"RUNNING_MODAL"}
+
+    def apply(self, context, obj):
+        equipment_preview.choose(obj, self.unit)
+
+
+class HD2BT_OT_import_preview(_EquipmentAction, Operator):
+    bl_idname = "hd2bt.import_preview"
+    bl_label = "导入预览"
+    bl_description = "从 SDK 导入选中的装备并替换当前工作骨架的预览"
+
+    def apply(self, context, obj):
+        equipment_preview.import_preview(context, obj)
+
+
+class HD2BT_OT_reset_weapon_offset(_EquipmentAction, Operator):
+    bl_idname = "hd2bt.reset_weapon_offset"
+    bl_label = "复位偏移"
+    bl_description = "仅清除所选装备的专属收纳偏移，保留共享挂点和其他装备的调整"
+
+    @classmethod
+    def poll(cls, context):
+        if not super().poll(context):
+            return False
+        obj = equipment.target_armature(context)
+        item = equipment_preview.choice(obj)
+        group = equipment.active_group(obj)
+        return item is not None and item["unit"] in equipment.weapon_edits(obj).get(group, {})
+
+    def apply(self, context, obj):
+        group = equipment.active_group(obj)
+        unit = equipment_preview.choice(obj)["unit"]
+        equipment.set_weapon_offset(obj, group, unit, (0, 0, 0), (0, 0, 0))
+
+
+class HD2BT_OT_snap_mod_equipment(_EquipmentAction, Operator):
+    bl_idname = "hd2bt.snap_mod_equipment"
+    bl_label = "将模型吸附到对应挂点"
+    bl_description = ("在物体模式选中 Mod 装备，按网格 Unit ID 吸附到工作骨架。"
+                      "清除预览后恢复模型原位")
+
+    @classmethod
+    def poll(cls, context):
+        if context.mode != "OBJECT" or not super().poll(context):
+            return False
+        return equipment_preview.can_snap(context, equipment.target_armature(context))
+
+    def apply(self, context, obj):
+        group, item = equipment_preview.snap_mod(context, obj)
+        self.report({"INFO"}, f"{item['label']} 已吸附到 {obj.name} 的 {equipment.GROUPS[group][1]}")
+
+
+class HD2BT_OT_clear_preview(_EquipmentAction, Operator):
+    bl_idname = "hd2bt.clear_preview"
+    bl_label = "清除预览"
+    bl_description = "清除原版预览或解除 Mod 吸附并恢复原位，保留装备选择和挂点调整"
+
+    @classmethod
+    def poll(cls, context):
+        return super().poll(context) and equipment_preview.preview_root(equipment.target_armature(context)) is not None
+
+    def apply(self, context, obj):
+        equipment_preview.clear_preview(obj)
+
+
+class HD2BT_OT_toggle_preview(_EquipmentAction, Operator):
+    bl_idname = "hd2bt.toggle_preview"
+    bl_label = "显示或隐藏预览"
+    bl_description = "只切换已导入预览模型的可见性"
+
+    def apply(self, context, obj):
+        equipment_preview.toggle_visibility(obj)
+
+
+class HD2BT_OT_equipment_mount(_EquipmentAction, Operator):
+    bl_idname = "hd2bt.equipment_mount"
+    bl_label = "安装位置"
+    bl_description = "切换跟随的身体骨，保留当前静止位置和朝向"
+    parent: EnumProperty(items=[(key, label, label) for key, label in equipment.MOUNTS.items()],
+                         options={"SKIP_SAVE"})
+
+    def apply(self, context, obj):
+        equipment.set_mount(obj, self.parent)
+
+
+class HD2BT_OT_equipment_preset(_EquipmentAction, Operator):
+    bl_idname = "hd2bt.equipment_preset"
+    bl_label = "收纳方式"
+    bl_description = "根据安装位置选择收纳方式。未导入预览时使用该组的参考武器"
+    preset: EnumProperty(items=_preset_items, options={"SKIP_SAVE"})
+
+    def apply(self, context, obj):
+        equipment.apply_preset(obj, self.preset)
+
+
+class HD2BT_OT_select_equipment(Operator):
+    bl_idname = "hd2bt.select_equipment"
+    bl_label = "选择"
+    bl_description = "在编辑或姿态模式下选中此装备挂点"
+    group: StringProperty(options={"SKIP_SAVE"})
+    bl_options = {"UNDO"}
+
+    bone_name: StringProperty(options={"SKIP_SAVE"})
+
+    @classmethod
+    def poll(cls, context):
+        obj = equipment.target_armature(context)
+        return (context.mode in {"EDIT_ARMATURE", "POSE"} and obj is not None
+                and context.active_object == obj and obj.data.hd2bt_equipment_enabled)
+
+    def execute(self, context):
+        try:
+            equipment.select_equipment(context.active_object, self.bone_name, self.group)
+            context.scene.hd2bt_settings.equipment_armature = context.active_object
+            return {"FINISHED"}
+        except Exception as exc:
+            return _report_exception(self, exc)
+
+
+class HD2BT_OT_reset_equipment(_EquipmentAction, Operator):
+    bl_idname = "hd2bt.reset_equipment"
+    bl_label = "复位"
+    bl_description = "恢复此挂点的原生收纳姿态和安装位置"
+    bl_options = {"UNDO"}
+
+    bone_name: StringProperty(options={"SKIP_SAVE"})
+
+    def apply(self, context, obj):
+        equipment.reset_equipment(obj, self.bone_name)
+
+
 CLASSES = (
     HD2BT_OT_check_irregular_vertices,
     HD2BT_OT_import_reference,
@@ -687,6 +922,17 @@ CLASSES = (
     HD2BT_OT_snap_bones,
     HD2BT_OT_rename_vertex_groups,
     HD2BT_OT_fix_grip_bones,
+    HD2BT_OT_toggle_equipment,
+    HD2BT_OT_choose_preview,
+    HD2BT_OT_import_preview,
+    HD2BT_OT_reset_weapon_offset,
+    HD2BT_OT_toggle_preview,
+    HD2BT_OT_snap_mod_equipment,
+    HD2BT_OT_clear_preview,
+    HD2BT_OT_equipment_mount,
+    HD2BT_OT_equipment_preset,
+    HD2BT_OT_select_equipment,
+    HD2BT_OT_reset_equipment,
     HD2BT_OT_configure_cut_marking,
     HD2BT_OT_prepare_armor_body,
     HD2BT_OT_prepare_armor_physics,

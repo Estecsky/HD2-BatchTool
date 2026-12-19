@@ -284,7 +284,7 @@ def _write_deformed_mesh_coordinates(captured):
         mesh_obj.data.update()
 
 
-def apply_bone_object_matrices(obj, desired_matrices, *, preserve_lengths=True):
+def apply_bone_object_matrices(obj, desired_matrices, *, preserve_lengths=True, parents=None):
     """一次进入 Edit Mode 后事务式应用，避免逐骨切换模式导致上下文损坏。"""
     if obj.type != "ARMATURE":
         raise HD2BTError("只能修改骨架对象")
@@ -322,6 +322,8 @@ def apply_bone_object_matrices(obj, desired_matrices, *, preserve_lengths=True):
             if edit_bone is None:
                 continue
             length = lengths[name]
+            if parents and name in parents:
+                edit_bone.parent = obj.data.edit_bones[parents[name]]
             edit_bone.matrix = matrix
             if preserve_lengths:
                 edit_bone.length = length

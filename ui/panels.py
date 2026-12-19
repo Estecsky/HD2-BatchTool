@@ -1,6 +1,7 @@
 """侧边栏面板与列表；注册事务由插件入口统一管理。"""
 
 from bpy.types import Panel, UIList
+from ..utils import equipment, equipment_preview
 from ..version import VERSION_TEXT
 
 
@@ -35,6 +36,147 @@ class HD2BT_UL_free_differences(UIList):
         row = layout.row(align=True)
         row.label(text="", icon="CHECKMARK" if index == 0 else "BLANK1")
         row.prop(item, "display_name", text="", emboss=False)
+
+
+def _draw_weapon_offset(layout, settings, item, shown, available):
+    section = layout.box()
+    header = section.row(align=True)
+    header.label(text="装备自定义收纳偏移")
+    header.operator("hd2bt.reset_weapon_offset", text="复位", icon="LOOP_BACK")
+    if item:
+        section.label(text=item["label"], icon="OBJECT_DATA")
+        if shown is not item:
+            section.label(text="导入所选装备可预览偏移", icon="INFO")
+    else:
+        section.label(text="请先选择装备或吸附 Mod", icon="INFO")
+    fields = section.split(factor=0.5, align=True)
+    fields.enabled = available and item is not None
+    for prop, title in (("weapon_offset_position", "位置"), ("weapon_offset_rotation", "旋转")):
+        column = fields.column(align=True)
+        column.label(text=title)
+        for axis, label in enumerate("XYZ"):
+            column.prop(settings, prop, index=axis, text=label)
+
+
+def _draw_equipment(layout, context):
+    settings = context.scene.hd2bt_settings
+    box = layout.box()
+    box.scale_y = 1.2
+    box.prop(settings, "equipment_expanded", emboss=False,
+             icon="TRIA_DOWN" if settings.equipment_expanded else "TRIA_RIGHT")
+    if not settings.equipment_expanded:
+        return
+
+    armature = equipment.target_armature(context)
+    valid = armature is not None
+    enabled = valid and armature.data.hd2bt_equipment_enabled
+    box.operator("hd2bt.toggle_equipment", icon="CHECKBOX_HLT" if enabled else "CHECKBOX_DEHLT",
+                 text="启用独立装备挂点" if valid else "启用独立装备挂点（请选中工作骨架）",
+                 emboss=False)
+    content = box.column()
+    content.enabled = enabled
+    changes = equipment.changed_equipment(armature) if enabled else {}
+    weapon_count = sum(len(rows) for rows in equipment.weapon_edits(armature).values()) if enabled else 0
+    bones = equipment.equipment_bones(armature) if valid else ()
+    group = equipment.active_group(armature) if valid else "primary"
+    label, name = equipment.GROUPS[group]
+    current = equipment_preview.preview_root(armature) if valid else None
+    content.label(text=f"已改 {len(changes)} 个挂点 · {weapon_count} 件装备", icon="INFO")
+    width = context.region.width / context.preferences.system.ui_scale
+    grid = content.column(align=True)
+    for groups in (("primary", "support1"), ("support2", "secondary"), ("melee",),
+                   ("sample", "pda"), ("silo",), ("c4",), ("utility",), ("backpack",)):
+        row = grid.split(factor=0.5, align=True) if len(groups) == 2 else grid.row(align=True)
+        for entry in groups:
+            title, node = equipment.GROUPS[entry]
+            cell = row.row(align=True)
+            buttons = cell.column(align=True)
+            buttons.enabled = node in bones and context.mode in {"EDIT_ARMATURE", "POSE"}
+            has_preview = current is not None and current["hd2bt_group"] == entry
+            # 窄侧栏的长骨名按下划线断行，每一行都可以选择同一根骨。
+            available = (width - 60) / len(groups) - (20 if has_preview else 0)
+            if entry in {"sample", "pda"} and available < 153:
+                lines = (title, "attach_", node.removeprefix("attach_"))
+            elif (available < 165 or (entry in {"silo", "c4"} and available < 290)
+                  or (entry in {"sample", "pda"} and available < 218)):
+                lines = (title, node)
+            else:
+                lines = (f"{title}  |  {node}",)
+            for text in lines:
+                op = buttons.operator("hd2bt.select_equipment", text=text, depress=entry == group)
+                op.bone_name = node
+                op.group = entry
+            if has_preview:
+                cell.operator("hd2bt.toggle_preview", text="",
+                              icon="HIDE_ON" if current.hide_viewport else "HIDE_OFF")
+            reset = cell.row(align=True)
+            reset.enabled = node in changes
+            reset.operator("hd2bt.reset_equipment", text="", icon="LOOP_BACK").bone_name = node
+
+    preview_box = box.box()
+    heading = preview_box.column(align=True)
+    heading.enabled = enabled
+    if group in {"silo", "c4"} and width < 350:
+        heading.label(text=label, icon="BONE_DATA")
+        heading.label(text=name)
+    else:
+        heading.label(text=f"{label}  |  {name}", icon="BONE_DATA")
+    if name == "attach_intelpad":
+        heading.label(text="PDA、发射井遥控器和引爆器共用")
+    if valid and name not in bones:
+        heading.label(text="当前工作骨架缺少此挂点", icon="ERROR")
+
+    # 选中装备或另一副骨架后，允许从已关闭的骨架切换到其他目标。
+    target = preview_box.row()
+    target.enabled = enabled or not valid or context.active_object != armature
+    target.prop(settings, "equipment_armature")
+    detail = preview_box.column()
+    detail.enabled = enabled
+    detail.operator("hd2bt.snap_mod_equipment", icon="SNAP_ON")
+
+    item = equipment_preview.choice(armature) if valid else None
+    detail.label(text="要预览的原版装备")
+    row = detail.split(factor=0.71, align=True)
+    row.enabled = name in bones
+    picker = row.row(align=True)
+    picker.operator_context = "INVOKE_DEFAULT"
+    # Blender 的搜索弹窗会优先显示最近使用项，完整下拉列表保持按名称排序。
+    picker.operator("hd2bt.choose_preview", text="", icon="VIEWZOOM")
+    picker.operator_menu_enum("hd2bt.choose_preview", "unit", text=item["label"] if item else "无预览")
+    action = row.row(align=True)
+    action.enabled = item is not None
+    action.operator("hd2bt.import_preview", text="导入", icon="IMPORT")
+    if item and item.get("estimated"):
+        detail.label(text="该装备的收纳偏移为估计值", icon="INFO")
+    if not equipment.CATALOG[group]:
+        detail.label(text="该挂点暂无预览模型", icon="INFO")
+
+    shown = equipment.MODELS[current["hd2bt_group"]].get(current["hd2bt_unit"]) if current else None
+    preview = detail.split(factor=0.7, align=True)
+    prefix = "Mod 预览 · " if current and current.get("hd2bt_mod_targets") else "当前预览 · "
+    preview.label(text=prefix + (shown["label"] if shown else "无"),
+                  icon="MESH_DATA" if width >= 330 else "NONE")
+    preview.operator("hd2bt.clear_preview", text="清除预览", icon="X" if width >= 360 else "NONE")
+    _draw_weapon_offset(detail, settings, item, shown, name in bones)
+
+    mount = equipment.mount_name(armature, name) if valid else equipment.EQUIPMENT_SLOTS[name][1]
+    placement = detail.column()
+    placement.enabled = name in bones
+    placement.label(text="共享挂点骨请在编辑模式调整", icon="INFO")
+    placement.label(text="安装位置")
+    placement.operator_menu_enum("hd2bt.equipment_mount", "parent",
+                                 text=equipment.MOUNTS.get(mount, "请选择安装位置"))
+    preset = equipment.current_preset(armature, name, changes) if enabled else "vanilla"
+    title = {"manual": "手动放置（可调整挂点骨）", "vanilla": "原版（无变化）"}
+    placement.label(text="收纳方式")
+    placement.operator_menu_enum("hd2bt.equipment_preset", "preset",
+                                 text=title[preset] if preset in title else equipment.PRESETS[preset]["label"])
+    footer = box.row()
+    footer.enabled = enabled
+    if changes or weapon_count:
+        footer.label(text=f"SDK 将保存 {len(changes)} 个挂点、{weapon_count} 件装备偏移", icon="CHECKMARK")
+    else:
+        footer.label(text="无挂点或装备偏移修改")
 
 
 class HD2BT_PT_main(Panel):
@@ -135,6 +277,8 @@ class HD2BT_PT_main(Panel):
         box.prop(settings, "grip_adjust_rotation")
         box.scale_y = 1.3
         box.operator("hd2bt.fix_grip_bones", icon="CONSTRAINT_BONE")
+
+        _draw_equipment(layout, context)
 
         box = layout.box()
         box.label(text="额外工具", icon="TOOL_SETTINGS")

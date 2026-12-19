@@ -7,10 +7,11 @@ import importlib
 import sys
 
 ALIASES = {
+    "SDK": ("HD2SDK_AQ_Modified", "HD2SDK-AQ-Edition", "HD2SDK_AQ_Edition"),
     "PHYSBONE": ("HD2PhysBoneTool", "HD2-PhysBoneTool"),
     "BATCH": ("HD2BatchTool", "HD2_Batch_Tool", "HD2-BatchTool"),
 }
-LABELS = {"PHYSBONE": "HD2 PhysBone Tool", "BATCH": "HD2 Batch Tool"}
+LABELS = {"SDK": "HD2SDK AQ", "PHYSBONE": "HD2 PhysBone Tool", "BATCH": "HD2 Batch Tool"}
 
 
 def _matches_package_name(name, role):

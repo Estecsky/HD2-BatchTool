@@ -6,6 +6,7 @@ from bpy.props import (
     CollectionProperty,
     EnumProperty,
     FloatProperty,
+    FloatVectorProperty,
     IntProperty,
     PointerProperty,
     StringProperty,
@@ -13,6 +14,8 @@ from bpy.props import (
 from bpy.types import Object, PropertyGroup
 
 from ..presets.aq_presets import list_aq_presets
+from ..utils import equipment, equipment_preview
+from ..utils.utils import is_hd2_armature
 from ..core.authoring_metadata import (
     PART_LABELS,
     PART_SLOTS,
@@ -27,6 +30,39 @@ from ..core.free_variants import update_label, update_logic
 
 def _armature_poll(_self, obj):
     return obj is not None and obj.type == "ARMATURE"
+
+
+def _equipment_armature_poll(self, obj):
+    return is_hd2_armature(obj) and self.id_data.objects.get(obj.name) == obj
+
+
+def _selected_weapon(settings):
+    # 面板的两个向量是当前选择的视图。切换骨架和装备时无需把数值复制到场景。
+    if bpy.context.scene != settings.id_data:
+        return None
+    obj = equipment.target_armature(bpy.context)
+    if not obj or not obj.data.hd2bt_equipment_enabled:
+        return None
+    item = equipment_preview.choice(obj)
+    group = equipment.active_group(obj)
+    if not item or equipment.GROUPS[group][1] not in equipment.equipment_bones(obj):
+        return None
+    return obj, group, item["unit"]
+
+
+def _weapon_channel(start):
+    def get(settings):
+        target = _selected_weapon(settings)
+        return tuple(equipment.weapon_values(*target)[start:start + 3]) if target else (0.0, 0.0, 0.0)
+
+    def set_value(settings, value):
+        target = _selected_weapon(settings)
+        if target:
+            values = list(equipment.weapon_values(*target))
+            values[start:start + 3] = value
+            equipment.set_weapon_offset(*target, values[:3], values[3:])
+
+    return {"get": get, "set": set_value}
 
 
 class HD2BT_DictionaryRow(PropertyGroup):
@@ -97,6 +133,28 @@ class HD2BT_Settings(PropertyGroup):
         name="顶点组字典",
         items=list_aq_presets,
         description="读取内置 mmd通用与 Blender 用户配置目录中的自建两列表字典",
+    )
+    equipment_armature: PointerProperty(
+        name="工作骨架",
+        type=Object,
+        poll=_equipment_armature_poll,
+        description="此场景中用于编辑挂点和吸附装备的潜兵工作骨架。启用时自动填写活动工作骨架",
+    )
+    equipment_expanded: BoolProperty(
+        name="独立装备挂点",
+        default=False,
+        options={"SKIP_SAVE"},
+        description="展开或收起挂点设置，不改变当前骨架的启用状态",
+    )
+    weapon_offset_position: FloatVectorProperty(
+        name="位置偏移", size=3, subtype="TRANSLATION", unit="LENGTH", precision=4, step=0.1,
+        description="在挂点局部坐标中移动所选装备，仅影响本工作骨架上的这个型号",
+        options={"SKIP_SAVE"}, **_weapon_channel(0),
+    )
+    weapon_offset_rotation: FloatVectorProperty(
+        name="旋转偏移", size=3, subtype="EULER", unit="ROTATION", precision=2,
+        description="绕挂点局部 XYZ 轴旋转所选装备，配件随主体一起旋转",
+        options={"SKIP_SAVE"}, **_weapon_channel(3),
     )
     dictionary_editor_expanded: BoolProperty(
         name="管理顶点组字典",
@@ -230,23 +288,56 @@ class HD2BT_Settings(PropertyGroup):
 CLASSES = (HD2BT_DictionaryRow, HD2BT_FreeDifferenceOption, HD2BT_FreeDifferenceGroup, HD2BT_Settings)
 _REGISTERED_CLASSES = []
 _SCENE_SETTINGS_OWNED = False
+_EQUIPMENT_ENABLED_OWNED = False
+
+
+def _get_equipment_enabled(armature):
+    # Blender 5 的 RNA 和通用自定义属性分开存储。固定使用同一 IDProperty，
+    # 让旧版 Blender 与未启用批量插件时的 SDK 都能读取工程中的开关。
+    return bool(armature.get("hd2bt_equipment_enabled", False))
+
+
+def _set_equipment_enabled(armature, value):
+    from ..utils.equipment import set_enabled
+    obj = bpy.context.active_object
+    if not obj or obj.data != armature:
+        obj = next((item for item in bpy.context.scene.objects if item.data == armature), None)
+    if obj:
+        set_enabled(obj, bool(value))
+        if value and is_hd2_armature(obj):
+            bpy.context.scene.hd2bt_settings.equipment_armature = obj
 
 
 def register():
-    global _SCENE_SETTINGS_OWNED
+    global _SCENE_SETTINGS_OWNED, _EQUIPMENT_ENABLED_OWNED
     if hasattr(bpy.types.Scene, "hd2bt_settings"):
         raise RuntimeError("Scene.hd2bt_settings 已存在，拒绝重复安装或双模块名同时启用")
+    if hasattr(bpy.types.Armature, "hd2bt_equipment_enabled"):
+        raise RuntimeError("Armature.hd2bt_equipment_enabled 已存在，请检查重复安装")
     register_classes(CLASSES, _REGISTERED_CLASSES)
     try:
         bpy.types.Scene.hd2bt_settings = PointerProperty(type=HD2BT_Settings)
         _SCENE_SETTINGS_OWNED = True
+        bpy.types.Armature.hd2bt_equipment_enabled = BoolProperty(
+            name="启用独立装备挂点",
+            description="开启时载入原生收纳姿态，关闭时还原工作骨架并保留自定义挂点供下次使用",
+            default=False,
+            get=_get_equipment_enabled,
+            set=_set_equipment_enabled,
+        )
+        _EQUIPMENT_ENABLED_OWNED = True
     except Exception:
-        unregister_classes(_REGISTERED_CLASSES)
+        unregister()
         raise
 
 
 def unregister():
-    global _SCENE_SETTINGS_OWNED
+    global _SCENE_SETTINGS_OWNED, _EQUIPMENT_ENABLED_OWNED
+    if _EQUIPMENT_ENABLED_OWNED:
+        if not hasattr(bpy.types.Armature, "hd2bt_equipment_enabled"):
+            raise RuntimeError("本模块记录的 Armature.hd2bt_equipment_enabled 已被外部删除")
+        del bpy.types.Armature.hd2bt_equipment_enabled
+        _EQUIPMENT_ENABLED_OWNED = False
     if _SCENE_SETTINGS_OWNED:
         if not hasattr(bpy.types.Scene, "hd2bt_settings"):
             raise RuntimeError("本模块记录的 Scene.hd2bt_settings 已被外部删除")

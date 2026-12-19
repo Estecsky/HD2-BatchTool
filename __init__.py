@@ -15,7 +15,7 @@ VERSION_TEXT = _version.VERSION_TEXT
 bl_info = {
     "name": "Helldivers 2 Batch Tool",
     "author": "AQ-Echoo,WisA9",
-    "version": (0, 9, 7),
+    "version": (0, 9, 8),
     "blender": (4, 0, 0),
     "location": "3D View > 侧边栏 > HD2 Batch Tool",
     "description": "人物骨架吸附、权重重命名与身体七部位切分",
@@ -95,6 +95,8 @@ _SUBMODULE_ORDER = (
     "workflows.physics_cut",
     "workflows.armor_workflow",
     "utils.rigging",
+    "utils.equipment",
+    "utils.equipment_preview",
     "workflows.facial_controls",
     "workflows.mmd_mapping",
     "ui.properties",
@@ -158,13 +160,24 @@ def _owned_state_present():
             return True
     return bool(
         getattr(properties, "_SCENE_SETTINGS_OWNED", False)
+        or getattr(properties, "_EQUIPMENT_ENABLED_OWNED", False)
     )
+
+
+def _unregister_preview():
+    handlers = bpy.app.handlers.depsgraph_update_post
+    if equipment_preview.sync_edit_preview in handlers:
+        handlers.remove(equipment_preview.sync_edit_preview)
+    if equipment.clear_view_groups in bpy.app.handlers.load_post:
+        bpy.app.handlers.load_post.remove(equipment.clear_view_groups)
+    equipment.clear_view_groups()
 
 
 def _cleanup_steps():
     return (
         updates.unregister,
         preferences.unregister,
+        _unregister_preview,
         lambda: blender_lifecycle.unregister_classes(_REGISTERED_CLASSES),
         operators.unregister,
         dictionary_editor.unregister,
@@ -182,6 +195,8 @@ def register():
         dictionary_editor.register()
         operators.register()
         blender_lifecycle.register_classes(CLASSES, _REGISTERED_CLASSES)
+        bpy.app.handlers.depsgraph_update_post.append(equipment_preview.sync_edit_preview)
+        bpy.app.handlers.load_post.append(equipment.clear_view_groups)
         preferences.register()
         updates.register(bl_info)
     except Exception as exc:
